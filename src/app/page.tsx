@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SafeMarkdown } from "@/components/SafeMarkdown";
 
 interface ToolTrace {
   toolName: string;
@@ -409,7 +410,19 @@ export default function HomePage() {
                     </div>
                   </details>
                 )}
-                <div>{m.content || (streaming && m.role === "assistant" ? "Thinking..." : "")}</div>
+                <div>
+                  {m.content ? (
+                    m.role === "assistant" ? (
+                      <SafeMarkdown content={m.content} />
+                    ) : (
+                      m.content
+                    )
+                  ) : streaming && m.role === "assistant" ? (
+                    "Thinking..."
+                  ) : (
+                    ""
+                  )}
+                </div>
               </div>
             ))}
             <div ref={chatEndRef} />

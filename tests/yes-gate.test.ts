@@ -77,16 +77,32 @@ describe("Genie server-side yes-gate", () => {
     ).toThrow(/separate extra 'yes'/i);
   });
 
-  it("allows place_order when preview was in an earlier turn, cart unchanged, and user says yes", () => {
-    expect(() =>
-      assertYesGate({
-        latestUserMessage: "yes",
-        currentTurnIndex: 3,
-        previewTurnIndex: 2,
-        previewCartHash: "abc",
-        currentCartHash: "abc",
-        previewTotal: 450,
-      })
-    ).not.toThrow();
+  it("allows place_order when preview was in the immediately preceding turn and user says yes/yeah/ok", () => {
+    for (const msg of ["yes", "yeah", "ok"]) {
+      expect(() =>
+        assertYesGate({
+          latestUserMessage: msg,
+          currentTurnIndex: 3,
+          previewTurnIndex: 2,
+          previewCartHash: "abc",
+          currentCartHash: "abc",
+          previewTotal: 450,
+        })
+      ).not.toThrow();
+    }
+  });
+
+  it("blocks yes/yeah/ok when the previous reply was NOT an order preview (e.g. preview was 2+ turns ago)", () => {
+    for (const msg of ["yes", "yeah", "ok"]) {
+      expect(() =>
+        assertYesGate({
+          latestUserMessage: msg,
+          currentTurnIndex: 4,
+          previewTurnIndex: 2,
+          previewCartHash: "abc",
+          currentCartHash: "abc",
+        })
+      ).toThrow(/immediately after an order preview/i);
+    }
   });
 });

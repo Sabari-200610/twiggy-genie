@@ -49,6 +49,15 @@ export function assertYesGate(input: YesGateInput): void {
     );
   }
 
+  if (input.previewTurnIndex !== input.currentTurnIndex - 1) {
+    throw new DomainError(
+      "USER_CONFIRMATION_REQUIRED",
+      "Confirmation ('yes', 'yeah', 'ok') is only valid immediately after an order preview.",
+      "Call preview_order again to show the current order summary and ask the user to confirm.",
+      400
+    );
+  }
+
   if (!isClearAffirmative(input.latestUserMessage)) {
     throw new DomainError(
       "USER_CONFIRMATION_REQUIRED",
