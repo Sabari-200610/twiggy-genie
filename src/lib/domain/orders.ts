@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cartItems,
@@ -82,7 +82,10 @@ async function validateCartSafety(
 
   // Re-verify every dish in the cart against diet and allergens
   const dishIds = cart.items.map((i) => i.dishId);
-  const dishRows = await db.select().from(dishes);
+  const dishRows = await db
+    .select()
+    .from(dishes)
+    .where(inArray(dishes.id, dishIds));
   const dishMap = new Map(dishRows.map((d) => [d.id, d]));
 
   for (const item of cart.items) {
@@ -419,28 +422,27 @@ export async function placeOrder(
       })
       .returning();
 
-    await tx.insert(orderItems).values(
-      items.map((i) => ({
+    await Promise.all([
+      tx.insert(orderItems).values(
+        items.map((i) => ({
+          orderId: order.id,
+          dishId: i.dishId,
+          dishName: sanitizeName(i.name),
+          unitPrice: i.price,
+          quantity: i.quantity,
+        }))
+      ),
+      tx.insert(orderEvents).values({
         orderId: order.id,
-        dishId: i.dishId,
-        dishName: sanitizeName(i.name),
-        unitPrice: i.price,
-        quantity: i.quantity,
-      }))
-    );
-
-    await tx.insert(orderEvents).values({
-      orderId: order.id,
-      status: "PLACED",
-      occurredAt: now,
-    });
-
-    // Clear cart
-    await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-    await tx
-      .update(carts)
-      .set({ restaurantId: null, updatedAt: now })
-      .where(eq(carts.id, cart.id));
+        status: "PLACED",
+        occurredAt: now,
+      }),
+      tx.delete(cartItems).where(eq(cartItems.cartId, cart.id)),
+      tx
+        .update(carts)
+        .set({ restaurantId: null, updatedAt: now })
+        .where(eq(carts.id, cart.id)),
+    ]);
 
     return {
       orderId: order.id,
@@ -505,38 +507,36 @@ export async function trackOrder(
       (s) => elapsedMs >= s.minElapsedMs
     );
 
-    await db
-      .update(orders)
-      .set({ status: nextStatus })
-      .where(eq(orders.id, order.id));
-
-    for (const step of reachedSteps) {
-      await db
+    await Promise.all([
+      db
+        .update(orders)
+        .set({ status: nextStatus })
+        .where(eq(orders.id, order.id)),
+      db
         .insert(orderEvents)
-        .values({
-          orderId: order.id,
-          status: step.status,
-          occurredAt: new Date(order.placedAt.getTime() + step.minElapsedMs),
-        })
-        .onConflictDoNothing();
-    }
+        .values(
+          reachedSteps.map((step) => ({
+            orderId: order.id,
+            status: step.status,
+            occurredAt: new Date(order.placedAt.getTime() + step.minElapsedMs),
+          }))
+        )
+        .onConflictDoNothing(),
+    ]);
   }
 
-  const [restaurant] = await db
-    .select({ id: restaurants.id, name: restaurants.name })
-    .from(restaurants)
-    .where(eq(restaurants.id, order.restaurantId));
-
-  const items = await db
-    .select()
-    .from(orderItems)
-    .where(eq(orderItems.orderId, order.id));
-
-  const events = await db
-    .select()
-    .from(orderEvents)
-    .where(eq(orderEvents.orderId, order.id))
-    .orderBy(asc(orderEvents.occurredAt));
+  const [[restaurant], items, events] = await Promise.all([
+    db
+      .select({ id: restaurants.id, name: restaurants.name })
+      .from(restaurants)
+      .where(eq(restaurants.id, order.restaurantId)),
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db
+      .select()
+      .from(orderEvents)
+      .where(eq(orderEvents.orderId, order.id))
+      .orderBy(asc(orderEvents.occurredAt)),
+  ]);
 
   return {
     orderId: order.id,
