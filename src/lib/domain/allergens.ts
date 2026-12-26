@@ -121,6 +121,7 @@ export function extractAllergensFromText(text: string): string[] {
   const restrictionPatterns = [
     /(?:no|without|avoid|allergic to|allergy to|free of)\s+([a-z][a-z\s_-]{1,25})/g,
     /\b([a-z][a-z_-]{1,15})[\s-]+free\b/g,
+    /\b((?:tree )?[a-z]+)\s+(?:allergy|intoleran(?:t|ce))/g,
   ];
 
   for (const pattern of restrictionPatterns) {

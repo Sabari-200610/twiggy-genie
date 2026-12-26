@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts",
-    "e2e:mcp": "tsx scripts/e2e-mcp.ts"
+    "e2e:mcp": "tsx scripts/e2e-mcp.ts",
+    "evals": "tsx evals/run-evals.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.149",

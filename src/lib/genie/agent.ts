@@ -22,7 +22,7 @@ export interface ToolTraceEntry {
 }
 
 export interface GenieStreamEvent {
-  type: "meta" | "text-delta" | "tool-call" | "tool-result" | "cart" | "order" | "done" | "error";
+  type: "usage" | "meta" | "text-delta" | "tool-call" | "tool-result" | "cart" | "order" | "done" | "error";
   data: unknown;
 }
 
@@ -156,6 +156,8 @@ export async function runGenieTurn(opts: {
   const trace: ToolTraceEntry[] = [];
   let latestPreviewCartHash: string | null = null;
   let placedOrderId: string | null = null;
+  let placeAttempted = false;
+  let streamError: unknown = null;
 
   const callMcp = async (name: string, args: Record<string, unknown>) => {
     onEvent({ type: "tool-call", data: { toolName: name, args } });
@@ -219,6 +221,9 @@ export async function runGenieTurn(opts: {
       system: `${SYSTEM_PROMPT}\n\n${profileContext}`,
       messages: modelMessages,
       stopWhen: stepCountIs(8),
+      onError: ({ error }) => {
+        streamError = error;
+      },
       tools: {
         search_restaurants: tool({
           description:
@@ -308,6 +313,15 @@ export async function runGenieTurn(opts: {
               });
               return body;
             }
+            // One "yes" places at most one order, even if the model calls twice
+            if (placeAttempted) {
+              return {
+                code: "ALREADY_ATTEMPTED",
+                message: "place_order was already called for this confirmation.",
+                suggestion: "Report the result of the first call.",
+              };
+            }
+            placeAttempted = true;
             return callMcp("place_order", args);
           },
         }),
@@ -333,6 +347,13 @@ export async function runGenieTurn(opts: {
       fullText += delta;
       onEvent({ type: "text-delta", data: delta });
     }
+
+    if (streamError) {
+      throw streamError instanceof Error
+        ? streamError
+        : new Error(String(streamError));
+    }
+    onEvent({ type: "usage", data: await result.totalUsage });
 
     await db.insert(messages).values({
       conversationId,
