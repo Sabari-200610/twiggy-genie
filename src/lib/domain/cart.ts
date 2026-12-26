@@ -18,6 +18,8 @@ export interface CartViewItem {
   lineTotal: number;
   vegType: string;
   prepMinutes: number;
+  jainFriendly?: boolean;
+  allergens?: string[] | null;
 }
 
 export interface CartView {
@@ -54,11 +56,10 @@ export function computeCartHash(
 }
 
 export async function viewCart(userId: string): Promise<CartView> {
-  const profile = await getUserProfileOrThrow(userId);
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(eq(carts.userId, userId));
+  const [profile, [cart]] = await Promise.all([
+    getUserProfileOrThrow(userId),
+    db.select().from(carts).where(eq(carts.userId, userId)),
+  ]);
 
   if (!cart || !cart.restaurantId) {
     return {
@@ -73,31 +74,34 @@ export async function viewCart(userId: string): Promise<CartView> {
     };
   }
 
-  const [restaurant] = await db
-    .select({
-      id: restaurants.id,
-      name: restaurants.name,
-      city: restaurants.city,
-      openHours: restaurants.openHours,
-      isOpen: restaurants.isOpen,
-      lat: restaurants.lat,
-      lng: restaurants.lng,
-    })
-    .from(restaurants)
-    .where(eq(restaurants.id, cart.restaurantId));
-
-  const rows = await db
-    .select({
-      dishId: dishes.id,
-      name: dishes.name,
-      price: dishes.price,
-      quantity: cartItems.quantity,
-      vegType: dishes.vegType,
-      prepMinutes: dishes.prepMinutes,
-    })
-    .from(cartItems)
-    .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
-    .where(eq(cartItems.cartId, cart.id));
+  const [[restaurant], rows] = await Promise.all([
+    db
+      .select({
+        id: restaurants.id,
+        name: restaurants.name,
+        city: restaurants.city,
+        openHours: restaurants.openHours,
+        isOpen: restaurants.isOpen,
+        lat: restaurants.lat,
+        lng: restaurants.lng,
+      })
+      .from(restaurants)
+      .where(eq(restaurants.id, cart.restaurantId)),
+    db
+      .select({
+        dishId: dishes.id,
+        name: dishes.name,
+        price: dishes.price,
+        quantity: cartItems.quantity,
+        vegType: dishes.vegType,
+        prepMinutes: dishes.prepMinutes,
+        jainFriendly: dishes.jainFriendly,
+        allergens: dishes.allergens,
+      })
+      .from(cartItems)
+      .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+      .where(eq(cartItems.cartId, cart.id)),
+  ]);
 
   if (rows.length === 0) {
     return {
@@ -120,6 +124,8 @@ export async function viewCart(userId: string): Promise<CartView> {
     lineTotal: r.price * r.quantity,
     vegType: r.vegType,
     prepMinutes: r.prepMinutes,
+    jainFriendly: r.jainFriendly,
+    allergens: r.allergens,
   }));
 
   const subtotal = items.reduce((sum, i) => sum + i.lineTotal, 0);
@@ -175,13 +181,16 @@ export async function addToCart(
     );
   }
 
-  const profile = await getUserProfileOrThrow(userId);
+  const [profile, [dish], existingCartRows] = await Promise.all([
+    getUserProfileOrThrow(userId),
+    db.select().from(dishes).where(eq(dishes.id, dishId)),
+    db.select().from(carts).where(eq(carts.userId, userId)),
+  ]);
   const combinedAllergens = normalizeAllergens([
     ...(profile.allergens ?? []),
     ...extraAllergens,
   ]);
 
-  const [dish] = await db.select().from(dishes).where(eq(dishes.id, dishId));
   if (!dish) {
     throw new DomainError(
       "DISH_NOT_FOUND",
@@ -212,11 +221,7 @@ export async function addToCart(
   }
 
   // Ensure cart exists
-  let [cart] = await db
-    .select()
-    .from(carts)
-    .where(eq(carts.userId, userId));
-
+  let cart = existingCartRows[0];
   if (!cart) {
     const [inserted] = await db
       .insert(carts)
@@ -282,25 +287,22 @@ export async function addToCart(
     );
   }
 
-  if (!cart.restaurantId) {
-    await db
+  await Promise.all([
+    db
       .update(carts)
-      .set({ restaurantId: dish.restaurantId, updatedAt: now })
-      .where(eq(carts.id, cart.id));
-  } else {
-    await db
-      .update(carts)
-      .set({ updatedAt: now })
-      .where(eq(carts.id, cart.id));
-  }
-
-  await db
-    .insert(cartItems)
-    .values({ cartId: cart.id, dishId, quantity })
-    .onConflictDoUpdate({
-      target: [cartItems.cartId, cartItems.dishId],
-      set: { quantity },
-    });
+      .set({
+        restaurantId: cart.restaurantId ?? dish.restaurantId,
+        updatedAt: now,
+      })
+      .where(eq(carts.id, cart.id)),
+    db
+      .insert(cartItems)
+      .values({ cartId: cart.id, dishId, quantity })
+      .onConflictDoUpdate({
+        target: [cartItems.cartId, cartItems.dishId],
+        set: { quantity },
+      }),
+  ]);
 
   return viewCart(userId);
 }

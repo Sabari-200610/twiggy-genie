@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cartItems,
@@ -54,14 +54,16 @@ async function validateCartSafety(
   now: Date,
   extraAllergens: readonly string[]
 ) {
-  const profile = await getUserProfileOrThrow(userId);
+  const [profile, cart] = await Promise.all([
+    getUserProfileOrThrow(userId),
+    viewCart(userId),
+  ]);
   const combinedAllergens = normalizeAllergens([
     ...(profile.allergens ?? []),
     ...extraAllergens,
   ]);
   const diet = profile.diet as DietType;
 
-  const cart = await viewCart(userId);
   if (!cart.cartId || !cart.restaurant || cart.items.length === 0) {
     throw new DomainError(
       "EMPTY_CART",
@@ -80,43 +82,32 @@ async function validateCartSafety(
     );
   }
 
-  // Re-verify every dish in the cart against diet and allergens
-  const dishIds = cart.items.map((i) => i.dishId);
-  const dishRows = await db
-    .select()
-    .from(dishes)
-    .where(inArray(dishes.id, dishIds));
-  const dishMap = new Map(dishRows.map((d) => [d.id, d]));
-
   for (const item of cart.items) {
-    const d = dishMap.get(item.dishId);
-    if (!d) {
-      throw new DomainError(
-        "DISH_NOT_FOUND",
-        `Dish ${item.dishId} is no longer available.`,
-        "Remove unavailable items from your cart.",
-        400
-      );
-    }
-    if (!isDishAllowedForDiet(d, diet)) {
+    if (
+      !isDishAllowedForDiet(
+        { vegType: item.vegType, jainFriendly: item.jainFriendly ?? false },
+        diet
+      )
+    ) {
       throw new DomainError(
         "DIET_VIOLATION",
-        `${sanitizeName(d.name)} violates your ${diet} diet.`,
+        `${item.name} violates your ${diet} diet.`,
         "Remove this dish from your cart.",
         400
       );
     }
-    if (!isDishSafeForAllergens(d.allergens, d.vegType, combinedAllergens)) {
+    if (
+      !isDishSafeForAllergens(item.allergens, item.vegType, combinedAllergens)
+    ) {
       throw new DomainError(
         "ALLERGEN_VIOLATION",
-        `${sanitizeName(d.name)} contains or may contain one of your allergens.`,
+        `${item.name} contains or may contain one of your allergens.`,
         "Remove this dish from your cart.",
         400
       );
     }
   }
 
-  void dishIds;
   return { profile, cart };
 }
 

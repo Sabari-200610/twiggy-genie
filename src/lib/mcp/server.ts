@@ -109,7 +109,10 @@ async function runTool<T extends Record<string, unknown>>(
   }
 }
 
-export function createTwiggyMcpServer(userId: string): McpServer {
+export function createTwiggyMcpServer(
+  userId: string,
+  extraAllergens: readonly string[] = []
+): McpServer {
   const server = new McpServer({
     name: "twiggy-genie",
     version: "1.0.0",
@@ -171,15 +174,20 @@ export function createTwiggyMcpServer(userId: string): McpServer {
     },
     async (args) =>
       runTool(async () => ({
-        restaurants: await searchRestaurants(userId, {
-          cuisine: args.cuisine,
-          veg: args.veg,
-          maxPrice: args.max_price,
-          minRating: args.min_rating,
-          maxEtaMin: args.max_eta_min,
-          spice: args.spice,
-          query: args.query,
-        }),
+        restaurants: await searchRestaurants(
+          userId,
+          {
+            cuisine: args.cuisine,
+            veg: args.veg,
+            maxPrice: args.max_price,
+            minRating: args.min_rating,
+            maxEtaMin: args.max_eta_min,
+            spice: args.spice,
+            query: args.query,
+          },
+          new Date(),
+          extraAllergens
+        ),
       }))
   );
 
@@ -209,7 +217,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
       }),
     },
     async ({ restaurant_id }) =>
-      runTool(() => getMenu(userId, restaurant_id))
+      runTool(() => getMenu(userId, restaurant_id, new Date(), extraAllergens))
   );
 
   server.registerTool(
@@ -230,7 +238,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
     },
     async ({ dish_id, quantity }) =>
       runTool(async () => ({
-        ...(await addToCart(userId, dish_id, quantity)),
+        ...(await addToCart(userId, dish_id, quantity, new Date(), extraAllergens)),
       }))
   );
 
@@ -293,6 +301,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         ...(await previewOrder(userId, {
           maxTotal: args.max_total,
           highValueAck: args.high_value_ack,
+          extraAllergens,
         })),
       }))
   );
@@ -322,7 +331,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
     },
     async ({ confirmation_id }) =>
       runTool(async () => ({
-        ...(await placeOrder(userId, confirmation_id)),
+        ...(await placeOrder(userId, confirmation_id, { extraAllergens })),
       }))
   );
 
