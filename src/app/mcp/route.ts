@@ -5,12 +5,34 @@ import { createTwiggyMcpServer } from "@/lib/mcp/server";
 
 export const dynamic = "force-dynamic";
 
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, mcp-session-id, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "mcp-session-id",
+};
+
+function withCors(res: Response): Response {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) {
+    headers.set(k, v);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 async function handleMcpRequest(req: Request): Promise<Response> {
   const userId = await authenticateBearerToken(req);
   if (!userId) {
-    return unauthorizedError(
-      "Missing, invalid, or revoked MCP bearer token.",
-      "Pass a valid Authorization: Bearer <token> header."
+    return withCors(
+      unauthorizedError(
+        "Missing, invalid, or revoked MCP bearer token.",
+        "Pass a valid Authorization: Bearer <token> header."
+      )
     );
   }
 
@@ -20,7 +42,12 @@ async function handleMcpRequest(req: Request): Promise<Response> {
   });
 
   await server.connect(transport);
-  return transport.handleRequest(req);
+  const res = await transport.handleRequest(req);
+  return withCors(res);
+}
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
 export async function POST(req: Request) {
